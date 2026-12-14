@@ -1,0 +1,12 @@
+output_dir: "./build"
+content_dir: "./content"
+templates_dir: "./templates"
+
+site:
+  title: "kitty cat"
+  description: "meow!"
+  navigation:
+    - url: "/"
+      source: "index.md"
+    - url: "/secret"
+      source: "secret.md"

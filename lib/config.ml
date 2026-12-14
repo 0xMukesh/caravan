@@ -18,14 +18,13 @@ let set_frontmatter_field fm key value =
 type page =
   { url : string
   ; source : Fpath.t
-  ; content : string list
+  ; content : string
   ; frontmatter : frontmatter
   }
 
 type site =
   { title : string
   ; description : string
-  ; base_url : string
   ; navigation : page list
   }
 

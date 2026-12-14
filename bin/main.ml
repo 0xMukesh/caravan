@@ -15,7 +15,7 @@ let build_command =
      fun () ->
        let config = Caravan.parse_config config in
        match config with
-       | Ok v -> print_endline "yay"
+       | Ok v -> Caravan.build v
        | Error msg -> eprintf "%s\n" msg
     )
 ;;

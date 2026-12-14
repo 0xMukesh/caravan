@@ -132,7 +132,9 @@ let parse_markdown_file source =
         | Error err -> (result, in_fm_region)
       )
   in
-  result
+  Result.bind result ~f:(fun (content, fm) ->
+    Ok (content |> List.rev |> String.concat ~sep:"\n", fm)
+  )
 ;;
 
 let parse_navigation field ~content_dir =
@@ -155,17 +157,16 @@ let parse_site_config field ~content_dir =
   let* site_config = expect_mapping field ~name:"site" in
   let* title = expect_string_field site_config ~key:"title" ~parent in
   let* description = expect_string_field site_config ~key:"description" ~parent in
-  let* base_url = expect_string_field site_config ~key:"base_url" ~parent in
   let* navigation_field = expect_field site_config ~key:"navigation" ~parent in
   let* navigation = parse_navigation navigation_field ~content_dir in
-  let site : Config.site = { title; description; base_url; navigation } in
+  let site : Config.site = { title; description; navigation } in
   Ok site
 ;;
 
 let config_of_yaml value ~config_dir =
   let* config = expect_mapping value ~name:"config" in
   let resolve_abs path =
-    if Fpath.is_abs path then Ok path else Ok (Fpath.append config_dir path)
+    if Fpath.is_abs path then Ok path else Ok Fpath.(append config_dir path |> normalize)
   in
   let* output_dir = expect_path config ~key:"output_dir" |> bind resolve_abs in
   let* content_dir = expect_path config ~key:"content_dir" |> bind resolve_abs in
