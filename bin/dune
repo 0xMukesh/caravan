@@ -1,4 +1,5 @@
 (executable
  (public_name caravan)
  (name main)
- (libraries caravan))
+ (libraries base core_unix core_unix.command_unix caravan)
+ (preprocess (pps ppx_let)))

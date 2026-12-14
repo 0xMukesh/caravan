@@ -5,22 +5,28 @@
 (generate_opam_files true)
 
 (source
- (github username/reponame))
+ (github 0xmukesh/caravan))
 
-(authors "Author Name <author@example.com>")
+(authors "Mukesh <mukesh@0xc84.fyi>")
 
-(maintainers "Maintainer Name <maintainer@example.com>")
+(maintainers "Mukesh <mukesh@0xc84.fyi>")
 
-(license LICENSE)
-
-(documentation https://url/to/documentation)
+(documentation https://github.com/0xmukesh/caravan)
 
 (package
  (name caravan)
- (synopsis "A short synopsis")
- (description "A longer description")
- (depends ocaml)
- (tags
-  ("add topics" "to describe" your project)))
+ (synopsis "A SSG to carry your Markdown files to the web")
+ (depends
+  ocaml
+  base
+  core_unix
+  yaml
+  fpath
+  ppx_deriving
 
-; See the complete stanza docs at https://dune.readthedocs.io/en/stable/reference/dune-project/index.html
+  ;; dev setup
+  (ocaml-lsp-server :with-dev-setup)
+  (ocamlformat :with-dev-setup)
+  (utop :with-dev-setup))
+ (tags
+  ("ssg" "site-generator")))

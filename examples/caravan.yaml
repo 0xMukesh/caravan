@@ -1,0 +1,11 @@
+output_dir: "./build"
+content_dir: "./content"
+templates_dir: "./templates"
+
+site:
+  title: "Caravan"
+  description: "A SSG to carry your Markdown files to the web"
+  base_url: "https://mukesh.0xc84.fyi/caravan"
+  navigation:
+    - url: "/test"
+      source: "test.md"
