@@ -1,3 +1,4 @@
 (library
  (name caravan)
- (libraries base stdio fpath core_unix.sys_unix yaml.unix))
+ (libraries base stdio fpath core_unix.sys_unix yaml.unix)
+ (preprocess (pps ppx_deriving.make)))
