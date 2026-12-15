@@ -3,7 +3,7 @@ open Base
 type frontmatter =
   { title : string option
   ; description : string option
-  ; pub_date : string option
+  ; date : string option
   }
 [@@deriving make]
 
@@ -11,7 +11,7 @@ let set_frontmatter_field fm key value =
   match key with
   | "title" -> { fm with title = value }
   | "description" -> { fm with description = value }
-  | "pub_date" -> { fm with pub_date = value }
+  | "date" -> { fm with date = value }
   | _ -> fm
 ;;
 

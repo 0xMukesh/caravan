@@ -49,7 +49,7 @@ let validate_navigation_url url =
 ;;
 
 let validate_navigation_source path ~content_dir =
-  let full_path = Fpath.(append content_dir path |> normalize) in
+  let full_path = Fpath.(content_dir // path |> normalize) in
   let raw_path = Fpath.to_string full_path in
   if not (Fpath.has_ext ".md" path)
   then Error (Printf.sprintf "expected a markdown file for source: %s" raw_path)
@@ -166,7 +166,7 @@ let parse_site_config field ~content_dir =
 let config_of_yaml value ~config_dir =
   let* config = expect_mapping value ~name:"config" in
   let resolve_abs path =
-    if Fpath.is_abs path then Ok path else Ok Fpath.(append config_dir path |> normalize)
+    if Fpath.is_abs path then Ok path else Ok Fpath.(config_dir // path |> normalize)
   in
   let* output_dir = expect_path config ~key:"output_dir" |> bind resolve_abs in
   let* content_dir = expect_path config ~key:"content_dir" |> bind resolve_abs in

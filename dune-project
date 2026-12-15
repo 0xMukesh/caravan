@@ -22,6 +22,7 @@
   core_unix
   yaml
   fpath
+  uri
   ppx_deriving
 
   ;; dev setup
