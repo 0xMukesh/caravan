@@ -3,10 +3,12 @@ content_dir: "./content"
 templates_dir: "./templates"
 
 site:
-  title: "animals"
-  description: "meow, woof & more"
+  title: "zoo"
+  description: "meow, chirp & more"
   navigation:
     - url: "/"
       source: "index.md"
+    - url: "/cat"
+      source: "cat.md"
     - url: "/dog"
       source: "dog.md"
