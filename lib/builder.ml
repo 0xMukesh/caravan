@@ -40,15 +40,15 @@ let to_html (page : Config.page) (config : Config.config) =
   Printf.sprintf
     {|<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>%s</title>
-  %s
-</head>
-<body>
-%s
-</body>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>%s</title>
+    %s
+  </head>
+  <body>
+    %s
+  </body>
 </html>|}
     (esc title)
     description

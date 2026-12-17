@@ -1,19 +1,10 @@
-open Base
-
 type frontmatter =
   { title : string option
   ; description : string option
   ; date : string option
+  ; template : string option
   }
 [@@deriving make]
-
-let set_frontmatter_field fm key value =
-  match key with
-  | "title" -> { fm with title = value }
-  | "description" -> { fm with description = value }
-  | "date" -> { fm with date = value }
-  | _ -> fm
-;;
 
 type page =
   { url : string
@@ -34,3 +25,12 @@ type config =
   ; templates_dir : Fpath.t
   ; site : site
   }
+
+let set_frontmatter_field (fm : frontmatter) key value =
+  match key with
+  | "title" -> { fm with title = value }
+  | "description" -> { fm with description = value }
+  | "date" -> { fm with date = value }
+  | "template" -> { fm with template = value }
+  | _ -> fm
+;;
