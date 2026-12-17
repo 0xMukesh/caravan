@@ -1,5 +1,6 @@
 open Base
 open Stdio
+open Config
 
 let rec recursively_delete_dir dir =
   List.iter (Sys_unix.ls_dir dir) ~f:(fun entry ->
@@ -15,44 +16,12 @@ let clean_output_dir dir =
   match Sys_unix.is_directory dir with
   | `Yes -> recursively_delete_dir dir
   | `No -> ()
-  | `Unknown -> eprintf "could not check path: %s" dir
+  | `Unknown -> failwith (Printf.sprintf "Could not access path: %s" dir)
 ;;
 
 let to_html (page : Config.page) (config : Config.config) =
-  let esc s =
-    let b = Buffer.create (String.length s) in
-    Cmarkit_html.buffer_add_html_escaped_string b s;
-    Buffer.contents b
-  in
-  let fm = page.frontmatter in
-  let title =
-    match fm.title with
-    | Some t -> Printf.sprintf "%s | %s" t config.site.title
-    | None -> config.site.title
-  in
-  let description =
-    match fm.description with
-    | Some d -> Printf.sprintf {|<meta name="description" content="%s"></meta>|} (esc d)
-    | None -> ""
-  in
   let doc = Cmarkit.Doc.of_string page.content ~strict:true in
-  let body = Cmarkit_html.of_doc doc ~safe:true in
-  Printf.sprintf
-    {|<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>%s</title>
-    %s
-  </head>
-  <body>
-    %s
-  </body>
-</html>|}
-    (esc title)
-    description
-    body
+  Cmarkit_html.of_doc doc ~safe:true
 ;;
 
 let build (config : Config.config) =
@@ -60,8 +29,24 @@ let build (config : Config.config) =
   clean_output_dir output_dir;
   Core_unix.mkdir output_dir;
   List.iter config.site.navigation ~f:(fun page ->
+    (* page.url has leading slash *)
     let dir = output_dir ^ page.url in
+    let raw_source = Fpath.to_string page.source in
     Core_unix.mkdir_p dir;
-    Out_channel.write_all (dir ^ "/index.html") ~data:(to_html page config)
+    let content = to_html page config in
+    let content =
+      match page.template with
+      | Some ast ->
+        let values =
+          Map.set page.frontmatter ~key:"content" ~data:(Frontmatter.String content)
+        in
+        ( match Template.render_template ast values with
+          | Ok v -> v
+          | Error msg ->
+            failwith (Printf.sprintf "Failed to render template for %s: %s" raw_source msg)
+        )
+      | None -> content
+    in
+    Out_channel.write_all (dir ^ "/index.html") ~data:content
   )
 ;;

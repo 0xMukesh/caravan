@@ -15,6 +15,7 @@ depends: [
   "yaml"
   "fpath"
   "uri"
+  "yojson"
   "ppx_deriving"
   "ocaml-lsp-server" {with-dev-setup}
   "ocamlformat" {with-dev-setup}

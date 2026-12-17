@@ -23,6 +23,7 @@
   yaml
   fpath
   uri
+  yojson
   ppx_deriving
 
   ;; dev setup

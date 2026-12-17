@@ -1,8 +1,9 @@
 open Base
 open Stdio
+open Config
 
 (* Utility functions *)
-let ( let* ) result f = Result.bind result ~f
+let ( let* ) r f = Result.bind r ~f
 let bind f v = Result.bind ~f v
 
 let add_context ?reason err_msg parent =
@@ -104,61 +105,94 @@ let expect_navigation_url ?parent fields ~key =
 
 (* Parsers *)
 let parse_markdown_file source =
-  let content = In_channel.read_lines source in
-  let result, _ =
-    List.fold
-      content
-      ~init:(Ok ([], Config.make_frontmatter ()), false)
-      ~f:(fun (result, in_fm_region) line ->
-        match result with
-        | Ok (content, fm) ->
-          if String.equal line "---"
-          then (result, not in_fm_region)
-          else (
-            let parts = String.split line ~on:':' in
-            match parts with
-            | [ key; value ] ->
-              let value = String.strip value ~drop:(fun c -> Char.equal c ' ') in
-              let fm = Config.set_frontmatter_field fm key (Some value) in
-              (Ok (content, fm), in_fm_region)
-            | _ ->
-              if in_fm_region
-              then (
-                let err_msg = "missing closing delimiter for frontmatter: " ^ source in
-                (Error err_msg, in_fm_region)
-              )
-              else (Ok (line :: content, fm), in_fm_region)
-          )
-        | Error err -> (result, in_fm_region)
+  let lines = In_channel.read_lines source in
+  let has_frontmatter =
+    match lines with
+    | "---" :: _ -> true
+    | _ -> false
+  in
+  let lines =
+    if has_frontmatter
+    then (
+      match lines with
+      | _ :: rest -> rest
+      | [] -> []
+    )
+    else lines
+  in
+  let fail_at ~msg ~line = Error (Printf.sprintf "%s at line %d: %s" msg line source) in
+  let rec parse_frontmatter line_no acc remaining =
+    match remaining with
+    | [] -> fail_at ~msg:"missing closing delimiter for frontmatter" ~line:line_no
+    | "---" :: rest -> Ok (List.rev acc, rest)
+    | line :: rest ->
+      ( match String.split line ~on:':' with
+        | [ key; value ] ->
+          let value = String.strip value ~drop:(Char.equal ' ') in
+          if String.is_empty value
+          then fail_at ~msg:"missing frontmatter value" ~line:line_no
+          else
+            parse_frontmatter
+              (line_no + 1)
+              ((key, Frontmatter.of_string value) :: acc)
+              rest
+        | _ -> fail_at ~msg:"invalid frontmatter entry" ~line:line_no
       )
   in
-  Result.bind result ~f:(fun (content, fm) ->
-    Ok (content |> List.rev |> String.concat ~sep:"\n", fm)
-  )
+  if not has_frontmatter
+  then Ok (String.concat ~sep:"\n" lines, Map.empty (module String))
+  else
+    Result.map (parse_frontmatter 2 [] lines) ~f:(fun (fm, remaining) ->
+      let fm =
+        List.fold
+          fm
+          ~init:(Map.empty (module String))
+          ~f:(fun map (key, value) -> Map.set map ~key ~data:value)
+      in
+      (String.concat ~sep:"\n" remaining, fm)
+    )
 ;;
 
-let parse_navigation field ~content_dir =
+let parse_navigation field ~content_dir ~templates_dir =
   let* entries = expect_sequence field ~name:"navigation" ~parent:"site" in
-  List.mapi entries ~f:(fun i entry ->
-    let name = "navigation." ^ Int.to_string i in
-    let* fields = expect_mapping entry ~name ~parent:"site" in
-    let* url = expect_navigation_url fields ~key:"url" ~parent:name in
-    let* source = expect_path fields ~key:"source" ~parent:name in
-    let* source = validate_navigation_source source ~content_dir in
-    let* content, frontmatter = parse_markdown_file (Fpath.to_string source) in
-    let page : Config.page = { url; source; content; frontmatter } in
-    Ok page
-  )
-  |> Result.all
+  let load_template fm list templates =
+    match Map.find fm "template" with
+    | Some (Frontmatter.String path) ->
+      let path = Fpath.(templates_dir // v path |> to_string) in
+      ( match Map.find templates path with
+        | Some tmpl -> Ok (Some tmpl, templates)
+        | None ->
+          let* tmpl = Template.parse_template ~path in
+          let templates = Map.set templates ~key:path ~data:tmpl in
+          Ok (Some tmpl, templates)
+      )
+    | Some _ | None -> Ok (None, templates)
+  in
+  List.fold_result
+    entries
+    ~init:([], Map.empty (module String), 0)
+    ~f:(fun (list, templates, i) entry ->
+      let name = "navigation." ^ Int.to_string i in
+      let* fields = expect_mapping entry ~name ~parent:"site" in
+      let* url = expect_navigation_url fields ~key:"url" ~parent:name in
+      let* source = expect_path fields ~key:"source" ~parent:name in
+      let* source = validate_navigation_source source ~content_dir in
+      let* content, fm = parse_markdown_file (Fpath.to_string source) in
+      let partial_page = Config.make_page ~url ~source ~content ~frontmatter:fm in
+      let* template, templates = load_template fm list templates in
+      let page = partial_page ?template () in
+      Ok (page :: list, templates, i + 1)
+    )
+  |> Result.map ~f:(fun (list, _, _) -> list)
 ;;
 
-let parse_site_config field ~content_dir =
+let parse_site_config field ~content_dir ~templates_dir =
   let parent = "site" in
   let* site_config = expect_mapping field ~name:"site" in
   let* title = expect_string_field site_config ~key:"title" ~parent in
   let* description = expect_string_field site_config ~key:"description" ~parent in
   let* navigation_field = expect_field site_config ~key:"navigation" ~parent in
-  let* navigation = parse_navigation navigation_field ~content_dir in
+  let* navigation = parse_navigation navigation_field ~content_dir ~templates_dir in
   let site : Config.site = { title; description; navigation } in
   Ok site
 ;;
@@ -172,7 +206,7 @@ let config_of_yaml value ~config_dir =
   let* content_dir = expect_path config ~key:"content_dir" |> bind resolve_abs in
   let* templates_dir = expect_path config ~key:"templates_dir" |> bind resolve_abs in
   let* site_field = expect_field config ~key:"site" in
-  let* site = parse_site_config site_field ~content_dir in
+  let* site = parse_site_config site_field ~content_dir ~templates_dir in
   let config : Config.config = { output_dir; content_dir; templates_dir; site } in
   Ok config
 ;;

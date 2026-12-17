@@ -1,16 +1,6 @@
 open Base
 open Stdio
-
-type node =
-  | Text of string
-  | Escaped of string
-  | Raw of string
-
-type parse_error =
-  { line : int
-  ; col : int
-  ; msg : string
-  }
+open Config
 
 let is_ident_start = function
   | 'a' .. 'z' -> true
@@ -19,26 +9,33 @@ let is_ident_start = function
 ;;
 
 let is_ident_char c = is_ident_start c || Char.(c >= '0' && c <= '9') || Char.(c = '_')
-let fail_at ~line ~col ~msg = Error { line; col; msg }
 
-let parse_template tmpl =
+let parse_template ~path =
+  let tmpl = In_channel.read_all path in
   let n = String.length tmpl in
 
+  let fail_at ~line ~col ~msg =
+    Error
+      (Printf.sprintf
+         "failed to parse template %s at line %d col %d: %s"
+         path
+         line
+         col
+         msg
+      )
+  in
   let flush start stop acc =
     if stop > start
-    then Text (String.sub tmpl ~pos:start ~len:(stop - start)) :: acc
+    then Template_Node.Text (String.sub tmpl ~pos:start ~len:(stop - start)) :: acc
     else acc
   in
-
   let has_at i str =
     let len = String.length str in
     i + len <= n && String.equal (String.sub tmpl ~pos:i ~len) str
   in
-
   let rec skip_spaces i =
     if i < n && Char.equal tmpl.[i] ' ' then skip_spaces (i + 1) else i
   in
-
   let rec ident_end i =
     if i < n && is_ident_char tmpl.[i] then ident_end (i + 1) else i
   in
@@ -69,11 +66,30 @@ let parse_template tmpl =
       then fail_at ~line ~col:(i - bol) ~msg:("expected " ^ closer)
       else (
         let next = closer_start + length in
-        let node = if is_raw then Raw name else Escaped name in
+        let node =
+          if is_raw then Template_Node.Raw name else Template_Node.Escaped name
+        in
         parse next next (line, bol) (node :: acc)
       )
     )
   in
 
   parse 0 0 (1, 0) []
+;;
+
+let render_template ast values =
+  let lookup_value name =
+    match Map.find values name with
+    | Some v -> Ok (Frontmatter.to_string v)
+    | None -> Error (Printf.sprintf "missing value for %s identifier" name)
+  in
+  List.fold_result ast ~init:[] ~f:(fun acc node ->
+    match node with
+    | Template_Node.Text v -> Ok (v :: acc)
+    | Template_Node.Escaped name ->
+      Result.map (lookup_value name) ~f:(fun value -> Utils.escape_html value :: acc)
+    | Template_Node.Raw name ->
+      Result.map (lookup_value name) ~f:(fun value -> value :: acc)
+  )
+  |> Result.bind ~f:(fun l -> Ok (l |> List.rev |> String.concat ~sep:""))
 ;;
