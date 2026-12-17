@@ -4,7 +4,7 @@ templates_dir: "./templates"
 
 site:
   title: "zoo"
-  description: "meow, chirp & more"
+  description: "meows, woofs & more"
   navigation:
     - url: "/"
       source: "index.md"
