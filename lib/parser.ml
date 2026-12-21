@@ -105,59 +105,45 @@ let expect_navigation_url ?parent fields ~key =
 
 (* Parsers *)
 let parse_markdown_file source =
-  let lines = In_channel.read_lines source in
+  let content = In_channel.read_lines source in
   let has_frontmatter =
-    match lines with
-    | "---" :: _ -> true
+    match content with
+    | "---" :: rest -> true
     | _ -> false
   in
-  let lines =
+  let content =
     if has_frontmatter
     then (
-      match lines with
+      match content with
       | _ :: rest -> rest
       | [] -> []
     )
-    else lines
+    else content
   in
-  let fail_at ~msg ~line = Error (Printf.sprintf "%s at line %d: %s" msg line source) in
-  let rec parse_frontmatter line_no acc remaining =
-    match remaining with
-    | [] -> fail_at ~msg:"missing closing delimiter for frontmatter" ~line:line_no
-    | "---" :: rest -> Ok (List.rev acc, rest)
-    | line :: rest ->
-      ( match String.split line ~on:':' with
-        | [ key; value ] ->
-          let value = String.strip value ~drop:(Char.equal ' ') in
-          if String.is_empty value
-          then fail_at ~msg:"missing frontmatter value" ~line:line_no
-          else
-            parse_frontmatter
-              (line_no + 1)
-              ((key, Frontmatter.of_string value) :: acc)
-              rest
-        | _ -> fail_at ~msg:"invalid frontmatter entry" ~line:line_no
-      )
+  let rec collect_fm_lines content lines =
+    match content with
+    | "---" :: rest -> Ok (List.rev lines, rest)
+    | line :: rest -> collect_fm_lines rest (line :: lines)
+    | [] -> Error ("missing closing delimiter for frontmatter: " ^ source)
   in
   if not has_frontmatter
-  then Ok (String.concat ~sep:"\n" lines, Map.empty (module String))
+  then Ok (Map.empty (module String), content)
   else
-    Result.map (parse_frontmatter 2 [] lines) ~f:(fun (fm, remaining) ->
-      let fm =
-        List.fold
-          fm
-          ~init:(Map.empty (module String))
-          ~f:(fun map (key, value) -> Map.set map ~key ~data:value)
-      in
-      (String.concat ~sep:"\n" remaining, fm)
-    )
+    let* fm, content = collect_fm_lines content [] in
+    let fm = String.concat ~sep:"\n" fm in
+    match Yaml.of_string fm with
+    | Ok (`O value) -> Ok (Map.of_alist_exn (module String) value, content)
+    | Ok _ ->
+      Error (Printf.sprintf "failed to parse frontmatter of %s: expected mapping" source)
+    | Error (`Msg msg) ->
+      Error (Printf.sprintf "failed to parse frontmatter of %s: %s" source msg)
 ;;
 
 let parse_navigation_config field ~content_dir ~templates_dir =
   let* entries = expect_sequence field ~name:"navigation" ~parent:"site" in
   let load_template fm list templates =
     match Map.find fm "template" with
-    | Some (Frontmatter.String path) ->
+    | Some (`String path) ->
       let path = Fpath.(templates_dir // v path |> to_string) in
       ( match Map.find templates path with
         | Some tmpl -> Ok (Some tmpl, templates)
@@ -177,7 +163,8 @@ let parse_navigation_config field ~content_dir ~templates_dir =
       let* url = expect_navigation_url fields ~key:"url" ~parent:name in
       let* source = expect_path fields ~key:"source" ~parent:name in
       let* source = validate_navigation_source source ~content_dir in
-      let* content, fm = parse_markdown_file (Fpath.to_string source) in
+      let* fm, content = parse_markdown_file (Fpath.to_string source) in
+      let content = String.concat content ~sep:"\n" in
       let partial_page = make_page ~url ~source ~content ~frontmatter:fm in
       let* template, templates = load_template fm list templates in
       let page = partial_page ?template () in
@@ -188,18 +175,7 @@ let parse_navigation_config field ~content_dir ~templates_dir =
 
 let parse_site_config field =
   let* site_config = expect_mapping field ~name:"site" in
-  List.fold_result
-    site_config
-    ~init:(Map.empty (module String))
-    ~f:(fun map v ->
-      let key, value = v in
-      let partial = Map.set map ~key in
-      match value with
-      | `String s -> Ok (partial ~data:(Frontmatter.String s))
-      | `Float f -> Ok (partial ~data:(Frontmatter.Number f))
-      | `Bool b -> Ok (partial ~data:(Frontmatter.Bool b))
-      | _ -> Error (Printf.sprintf "unsupported value for key %s for site" key)
-    )
+  Ok site_config
 ;;
 
 let config_of_yaml value ~config_dir =

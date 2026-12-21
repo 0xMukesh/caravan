@@ -28,18 +28,13 @@ let build (config : Config.config) =
   let output_dir = Fpath.to_string config.output_dir in
   clean_output_dir output_dir;
   Core_unix.mkdir output_dir;
-  let values = Map.map_keys_exn (module String) config.site ~f:(fun k -> "site." ^ k) in
   List.iter config.navigation ~f:(fun page ->
     let dir = output_dir ^ page.url in
     let raw_source = Fpath.to_string page.source in
     Core_unix.mkdir_p dir;
-    let values =
-      Map.fold page.frontmatter ~init:values ~f:(fun ~key ~data acc ->
-        Map.set acc ~key ~data
-      )
-    in
     let content = to_html page config in
-    let values = Map.set values ~key:"content" ~data:(Frontmatter.String content) in
+    let values = Map.set page.frontmatter ~key:"site" ~data:(`O config.site) in
+    let values = Map.set values ~key:"content" ~data:(`String content) in
     let content =
       match page.template with
       | Some ast ->

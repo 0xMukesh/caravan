@@ -14,6 +14,10 @@ let is_ident_char c =
   is_ident_start c || Char.((c >= '0' && c <= '9') || c = '_' || c = '.')
 ;;
 
+let is_identifier s =
+  (not (String.is_empty s)) && is_ident_start s.[0] && String.for_all s ~f:is_ident_char
+;;
+
 let parse_template ~path =
   let tmpl = In_channel.read_all path in
   let n = String.length tmpl in
@@ -76,10 +80,10 @@ let parse_template ~path =
 
     let* () =
       check
-        (not (Char.equal name.[String.length name - 1] '.'))
+        (List.for_all (String.split ~on:'.' name) ~f:is_identifier)
         ~line
         ~col:(col + String.length name)
-        ~msg:"expected field name after '.'"
+        ~msg:("invalid syntax: " ^ name)
     in
 
     let closer_start = skip_spaces name_end in
@@ -101,18 +105,33 @@ let parse_template ~path =
 ;;
 
 let render_template ast values =
-  let lookup_value name =
-    match Map.find values name with
-    | Some v -> Ok (Frontmatter.to_string v)
-    | None -> Error (Printf.sprintf "missing value for %s identifier" name)
+  let rec lookup_value name values =
+    match String.lsplit2 name ~on:'.' with
+    | Some (name, rest) ->
+      ( match Map.find values name with
+        | Some (`O values) -> lookup_value rest (Map.of_alist_exn (module String) values)
+        | _ -> Error (Printf.sprintf "expected an object for %s" name)
+      )
+    | None ->
+      ( match Map.find values name with
+        | Some (`String s) -> Ok s
+        | Some (`Bool b) -> Ok (Bool.to_string b)
+        | Some (`Float f) -> Ok (Float.to_string f)
+        | Some _ -> Error (Printf.sprintf "unsupported value: %s" name)
+        | None -> Error (Printf.sprintf "missing value for %s identifier" name)
+      )
   in
-  List.fold_result ast ~init:[] ~f:(fun acc node ->
-    match node with
-    | Template_Node.Text v -> Ok (v :: acc)
-    | Template_Node.Escaped name ->
-      Result.map (lookup_value name) ~f:(fun value -> Utils.escape_html value :: acc)
-    | Template_Node.Raw name ->
-      Result.map (lookup_value name) ~f:(fun value -> value :: acc)
-  )
-  |> Result.bind ~f:(fun l -> Ok (l |> List.rev |> String.concat ~sep:""))
+  let* acc =
+    List.fold_result ast ~init:[] ~f:(fun acc node ->
+      match node with
+      | Template_Node.Text v -> Ok (v :: acc)
+      | Template_Node.Escaped name ->
+        Result.map (lookup_value name values) ~f:(fun value ->
+          Utils.escape_html value :: acc
+        )
+      | Template_Node.Raw name ->
+        Result.map (lookup_value name values) ~f:(fun value -> value :: acc)
+    )
+  in
+  Ok (List.rev acc |> String.concat ~sep:"")
 ;;
