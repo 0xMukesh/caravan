@@ -44,12 +44,12 @@ type page =
 type site =
   { title : string
   ; description : string
-  ; navigation : page list
   }
 
 type config =
   { output_dir : Fpath.t
   ; content_dir : Fpath.t
   ; templates_dir : Fpath.t
-  ; site : site
+  ; site : (string, Frontmatter.t, String.comparator_witness) Map.t
+  ; navigation : page list
   }

@@ -2,13 +2,17 @@ open Base
 open Stdio
 open Config
 
+let ( let* ) r f = Result.bind r ~f
+
 let is_ident_start = function
   | 'a' .. 'z' -> true
   | 'A' .. 'Z' -> true
   | _ -> false
 ;;
 
-let is_ident_char c = is_ident_start c || Char.(c >= '0' && c <= '9') || Char.(c = '_')
+let is_ident_char c =
+  is_ident_start c || Char.((c >= '0' && c <= '9') || c = '_' || c = '.')
+;;
 
 let parse_template ~path =
   let tmpl = In_channel.read_all path in
@@ -23,6 +27,9 @@ let parse_template ~path =
          col
          msg
       )
+  in
+  let check condition ~line ~col ~msg =
+    if condition then Ok () else fail_at ~line ~col ~msg
   in
   let flush start stop acc =
     if stop > start
@@ -54,24 +61,40 @@ let parse_template ~path =
     let length = if is_raw then 3 else 2 in
     let closer = if is_raw then "}}}" else "}}" in
     let name_start = skip_spaces (i + length) in
+    let col = i - bol + length + 1 in
 
-    if name_start >= n || not (is_ident_start tmpl.[name_start])
-    then fail_at ~line ~col:(i - bol) ~msg:"expected identifier"
-    else (
-      let name_end = ident_end name_start in
-      let name = String.sub tmpl ~pos:name_start ~len:(name_end - name_start) in
-      let closer_start = skip_spaces name_end in
+    let* () =
+      check
+        (name_start < n && is_ident_char tmpl.[name_start])
+        ~line
+        ~col
+        ~msg:"expected identifier"
+    in
 
-      if not (has_at closer_start closer)
-      then fail_at ~line ~col:(i - bol) ~msg:("expected " ^ closer)
-      else (
-        let next = closer_start + length in
-        let node =
-          if is_raw then Template_Node.Raw name else Template_Node.Escaped name
-        in
-        parse next next (line, bol) (node :: acc)
-      )
-    )
+    let name_end = ident_end name_start in
+    let name = String.sub tmpl ~pos:name_start ~len:(name_end - name_start) in
+
+    let* () =
+      check
+        (not (Char.equal name.[String.length name - 1] '.'))
+        ~line
+        ~col:(col + String.length name)
+        ~msg:"expected field name after '.'"
+    in
+
+    let closer_start = skip_spaces name_end in
+
+    let* () =
+      check
+        (has_at closer_start closer)
+        ~line
+        ~col:(col + String.length name)
+        ~msg:("expected" ^ closer)
+    in
+
+    let next = closer_start + length in
+    let node = if is_raw then Template_Node.Raw name else Template_Node.Escaped name in
+    parse next next (line, bol) (node :: acc)
   in
 
   parse 0 0 (1, 0) []

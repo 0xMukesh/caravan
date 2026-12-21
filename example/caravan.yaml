@@ -1,14 +1,16 @@
-output_dir: "./build"
-content_dir: "./content"
-templates_dir: "./templates"
+output_dir: ./build
+content_dir: ./content
+templates_dir: ./templates
 
 site:
-  title: "zoo"
-  description: "meows, woofs & more"
-  navigation:
-    - url: "/"
-      source: "index.md"
-    - url: "/cat"
-      source: "cat.md"
-    - url: "/dog"
-      source: "dog.md"
+  title: Caravan
+  description: meows, woofs & more
+  author: catto
+
+navigation:
+  - url: /
+    source: index.md
+  - url: /cat
+    source: cat.md
+  - url: /dog
+    source: dog.md

@@ -153,7 +153,7 @@ let parse_markdown_file source =
     )
 ;;
 
-let parse_navigation field ~content_dir ~templates_dir =
+let parse_navigation_config field ~content_dir ~templates_dir =
   let* entries = expect_sequence field ~name:"navigation" ~parent:"site" in
   let load_template fm list templates =
     match Map.find fm "template" with
@@ -178,7 +178,7 @@ let parse_navigation field ~content_dir ~templates_dir =
       let* source = expect_path fields ~key:"source" ~parent:name in
       let* source = validate_navigation_source source ~content_dir in
       let* content, fm = parse_markdown_file (Fpath.to_string source) in
-      let partial_page = Config.make_page ~url ~source ~content ~frontmatter:fm in
+      let partial_page = make_page ~url ~source ~content ~frontmatter:fm in
       let* template, templates = load_template fm list templates in
       let page = partial_page ?template () in
       Ok (page :: list, templates, i + 1)
@@ -186,15 +186,20 @@ let parse_navigation field ~content_dir ~templates_dir =
   |> Result.map ~f:(fun (list, _, _) -> list)
 ;;
 
-let parse_site_config field ~content_dir ~templates_dir =
-  let parent = "site" in
+let parse_site_config field =
   let* site_config = expect_mapping field ~name:"site" in
-  let* title = expect_string_field site_config ~key:"title" ~parent in
-  let* description = expect_string_field site_config ~key:"description" ~parent in
-  let* navigation_field = expect_field site_config ~key:"navigation" ~parent in
-  let* navigation = parse_navigation navigation_field ~content_dir ~templates_dir in
-  let site : Config.site = { title; description; navigation } in
-  Ok site
+  List.fold_result
+    site_config
+    ~init:(Map.empty (module String))
+    ~f:(fun map v ->
+      let key, value = v in
+      let partial = Map.set map ~key in
+      match value with
+      | `String s -> Ok (partial ~data:(Frontmatter.String s))
+      | `Float f -> Ok (partial ~data:(Frontmatter.Number f))
+      | `Bool b -> Ok (partial ~data:(Frontmatter.Bool b))
+      | _ -> Error (Printf.sprintf "unsupported value for key %s for site" key)
+    )
 ;;
 
 let config_of_yaml value ~config_dir =
@@ -206,21 +211,25 @@ let config_of_yaml value ~config_dir =
   let* content_dir = expect_path config ~key:"content_dir" |> bind resolve_abs in
   let* templates_dir = expect_path config ~key:"templates_dir" |> bind resolve_abs in
   let* site_field = expect_field config ~key:"site" in
-  let* site = parse_site_config site_field ~content_dir ~templates_dir in
-  let config : Config.config = { output_dir; content_dir; templates_dir; site } in
+  let* site = parse_site_config site_field in
+  let* navigation_field = expect_field config ~key:"navigation" in
+  let* navigation =
+    parse_navigation_config navigation_field ~content_dir ~templates_dir
+  in
+  let config : Config.config =
+    { output_dir; content_dir; templates_dir; site; navigation }
+  in
   Ok config
 ;;
 
 let parse_config path =
   let config_dir = Fpath.(parent @@ v path) in
-  let build_err_msg path reason =
+  let add_context reason =
     Printf.sprintf "Failed to parse config file at %s: %s" path reason
   in
-  match Yaml_unix.of_file (Fpath.v path) with
-  | Ok v ->
-    ( match config_of_yaml v ~config_dir with
-      | Ok config -> Ok config
-      | Error msg -> Error (build_err_msg path msg)
-    )
-  | Error (`Msg msg) -> Error (build_err_msg path msg)
+  let* yaml =
+    Yaml_unix.of_file (Fpath.v path)
+    |> Result.map_error ~f:(function `Msg msg -> add_context msg)
+  in
+  config_of_yaml yaml ~config_dir |> Result.map_error ~f:(fun msg -> add_context msg)
 ;;
