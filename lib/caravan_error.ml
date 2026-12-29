@@ -10,13 +10,14 @@ type source =
   { path : string
   ; loc : loc
   }
+[@@deriving make]
 
 type t =
   { reason : string
   ; source : source option
   }
 
-let make_error ~reason ~source = { reason; source }
+let make_error ?source reason = { reason; source }
 
 let pp error =
   let ppf = Stdlib.Format.std_formatter in

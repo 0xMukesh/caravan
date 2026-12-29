@@ -19,10 +19,10 @@
  (depends
   ocaml
   base
+  core
   core_unix
-  yaml
   fpath
-  uri
+  cmarkit
   pp_loc
   ppx_deriving
 

@@ -1,4 +1,4 @@
 (library
  (name caravan)
- (libraries base stdio core core_unix core_unix.sys_unix fpath uri yaml.unix cmarkit pp_loc)
+ (libraries base core core_unix core_unix.sys_unix fpath cmarkit pp_loc)
  (preprocess (pps ppx_deriving.make)))

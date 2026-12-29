@@ -46,8 +46,7 @@ let parse_template ~path tmpl =
   let check condition ~start ~stop ~msg =
     if condition
     then Ok ()
-    else
-      Error (make_error ~reason:msg ~source:(Some { path; loc = make_loc ~start ~stop }))
+    else Error (make_error msg ~source:(make_source ~path ~loc:(make_loc ~start ~stop)))
   in
 
   let flush start stop acc =
@@ -136,11 +135,7 @@ let render_template ~source ast values =
     match Map.find values name with
     | Some value -> Ok (value_to_string value)
     | None ->
-      Error
-        (make_error
-           ~reason:"missing value"
-           ~source:(Some { path = source; loc = node.loc })
-        )
+      Error (make_error "missing value" ~source:(make_source ~path:source ~loc:node.loc))
   in
   let* acc =
     List.fold_result ast ~init:[] ~f:(fun acc node ->

@@ -11,10 +11,10 @@ depends: [
   "dune" {>= "3.23"}
   "ocaml"
   "base"
+  "core"
   "core_unix"
-  "yaml"
   "fpath"
-  "uri"
+  "cmarkit"
   "pp_loc"
   "ppx_deriving"
   "ocaml-lsp-server" {with-dev-setup}

@@ -25,8 +25,11 @@ let is_atom_char ch =
   | _ -> not (is_whitespace ch)
 ;;
 
-let parse ~path source =
+let parse ?(offset = 0) ~path source =
   let n = String.length source in
+  let make_loc ~start ~stop =
+    Caravan_error.make_loc ~start:(start + offset) ~stop:(stop + offset)
+  in
 
   let has_at i s =
     let len = String.length s in
@@ -50,8 +53,8 @@ let parse ~path source =
     then
       Error
         (make_error
-           ~reason:"expected a value"
-           ~source:(Some { path; loc = make_loc ~start:n ~stop:n })
+           "expected a value"
+           ~source:(make_source ~path ~loc:(make_loc ~start:n ~stop:n))
         )
     else (
       match source.[i] with
@@ -59,8 +62,8 @@ let parse ~path source =
       | ')' ->
         Error
           (make_error
-             ~reason:"unexpected ')'"
-             ~source:(Some { path; loc = make_loc ~start:i ~stop:(i + 1) })
+             "unexpected ')'"
+             ~source:(make_source ~path ~loc:(make_loc ~start:i ~stop:(i + 1)))
           )
       | ('\'' | '"') as closing -> parse_string (i + 1) ~closing
       | _ -> parse_atom i
@@ -71,8 +74,8 @@ let parse ~path source =
     then
       Error
         (make_error
-           ~reason:"unclosed list"
-           ~source:(Some { path; loc = make_loc ~start ~stop:(start + 1) })
+           "unclosed list"
+           ~source:(make_source ~path ~loc:(make_loc ~start ~stop:(start + 1)))
         )
     else if Char.equal source.[i] ')'
     then (
@@ -92,8 +95,8 @@ let parse ~path source =
     then
       Error
         (make_error
-           ~reason:"unclosed string"
-           ~source:(Some { path; loc = make_loc ~start ~stop })
+           "unclosed string"
+           ~source:(make_source ~path ~loc:(make_loc ~start ~stop))
         )
     else (
       let string = String.sub source ~pos:i ~len:(stop - i) in
@@ -132,15 +135,12 @@ let decode_string_field ~path name ~tree ~parent_loc =
   | Some { desc = List [ _; { desc = String value; loc } ] } -> Ok (value, loc)
   | Some field ->
     Error
-      (make_error
-         ~reason:"expected one string value"
-         ~source:(Some { path; loc = field.loc })
-      )
+      (make_error "expected one string value" ~source:(make_source ~path ~loc:field.loc))
   | None ->
     Error
       (make_error
-         ~reason:(Printf.sprintf "missing %s field" name)
-         ~source:(Some { path; loc = parent_loc })
+         (Printf.sprintf "missing %s field" name)
+         ~source:(make_source ~path ~loc:parent_loc)
       )
 ;;
 
@@ -150,7 +150,7 @@ let decode_section ~path name ~tree ~parent_loc =
   | Some _ | None ->
     Error
       (make_error
-         ~reason:(Printf.sprintf "missing %s section" name)
-         ~source:(Some { path; loc = parent_loc })
+         (Printf.sprintf "missing %s section" name)
+         ~source:(make_source ~path ~loc:parent_loc)
       )
 ;;

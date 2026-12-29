@@ -32,54 +32,35 @@ let pp_error = Caravan_error.pp
 
 let local_directory name ~config_path ~tree ~parent_loc =
   let* value, loc = string_field ~path:config_path name ~tree ~parent_loc in
+  let source = make_source ~path:config_path ~loc in
   let* value =
     match Fpath.of_string value with
     | Ok value ->
       let parent_dir = Fpath.(parent @@ v config_path) in
       Ok Fpath.(append parent_dir value |> normalize |> to_string)
-    | Error (`Msg msg) ->
-      Error (make_error ~reason:msg ~source:(Some { path = config_path; loc }))
+    | Error (`Msg msg) -> Error (make_error msg ~source)
   in
   match Sys_unix.is_directory value with
   | `Yes -> Ok value
-  | `No ->
-    Error
-      (make_error
-         ~reason:"expected a directory"
-         ~source:(Some { path = config_path; loc })
-      )
-  | `Unknown ->
-    Error
-      (make_error ~reason:"unable to access" ~source:(Some { path = config_path; loc }))
+  | `No -> Error (make_error "expected a directory" ~source)
+  | `Unknown -> Error (make_error "unable to access" ~source)
 ;;
 
 let parse_page ~path ~url =
   let lines = In_channel.read_lines path in
-  let has_frontmatter =
-    match lines with
-    | "+++" :: _ -> true
-    | _ -> false
-  in
-  let lines =
-    if has_frontmatter
-    then (
-      match lines with
-      | _ :: rest -> rest
-      | _ -> []
-    )
-    else lines
-  in
+  let is_delimiter line = String.equal line "+++" in
   let rec extract_frontmatter lines fm =
     match lines with
-    | "+++" :: content ->
-      let concat = String.concat ~sep:"\n" in
-      Ok (concat fm, concat content)
-    | sexp :: lines -> extract_frontmatter lines (sexp :: fm)
-    | _ ->
+    | line :: rest when is_delimiter line ->
+      let raw_fm = String.concat ~sep:"\n" (List.rev fm) in
+      let content = String.concat ~sep:"\n" rest in
+      Ok (raw_fm, content)
+    | line :: rest -> extract_frontmatter rest (line :: fm)
+    | [] ->
       Error
         (make_error
-           ~reason:"missing frontmatter delimiter"
-           ~source:(Some { path; loc = make_loc ~start:0 ~stop:0 })
+           "missing frontmatter delimiter"
+           ~source:(make_source ~path ~loc:(make_loc ~start:0 ~stop:0))
         )
   in
   let validate_frontmatter fm =
@@ -88,7 +69,7 @@ let parse_page ~path ~url =
       | String _ -> Ok ()
       | List [ { desc = Atom _ }; { desc = value_desc; loc } ] ->
         check_frontmatter_value value_desc loc
-      | _ -> Error (make_error ~reason:"invalid field value" ~source:(Some { path; loc }))
+      | _ -> Error (make_error "invalid field value" ~source:(make_source ~path ~loc))
     in
     List.fold_result fm ~init:() ~f:(fun _ (value : Caravan_sexp.value) ->
       match value.desc with
@@ -96,10 +77,7 @@ let parse_page ~path ~url =
         check_frontmatter_value value_desc loc
       | _ ->
         Error
-          (make_error
-             ~reason:"expected key-value form"
-             ~source:(Some { path; loc = value.loc })
-          )
+          (make_error "expected key-value form" ~source:(make_source ~path ~loc:value.loc))
     )
   in
   let frontmatter_to_map fm =
@@ -125,19 +103,22 @@ let parse_page ~path ~url =
         | None -> map
       )
   in
-  let parse_frontmatter raw_fm =
-    let* fm = Caravan_sexp.parse ~path raw_fm in
+  let parse_frontmatter ~offset raw_fm =
+    let* fm = Caravan_sexp.parse ~path ~offset raw_fm in
     let* _ = validate_frontmatter fm in
     let fm = frontmatter_to_map fm in
     Ok fm
   in
   let+ fm, content =
-    if has_frontmatter
-    then
-      let* raw_fm, content = extract_frontmatter lines [] in
-      let+ fm = parse_frontmatter raw_fm in
+    match lines with
+    | opening :: rest when is_delimiter opening ->
+      let frontmatter_start = String.length opening + 1 in
+      let* raw_fm, content = extract_frontmatter rest [] in
+      let+ fm = parse_frontmatter ~offset:frontmatter_start raw_fm in
       (fm, content)
-    else Ok (Map.empty (module String), String.concat ~sep:"\n" lines)
+    | _ ->
+      let content = String.concat ~sep:"\n" lines in
+      Ok (Map.empty (module String), content)
   in
   (* TODO: Need to parse template here, if it exists as one of the frontmatter fields *)
   { url; path; content; frontmatter = fm; template = None }
