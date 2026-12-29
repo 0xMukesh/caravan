@@ -1,6 +1,6 @@
----
-title: dog
-template: default.html
----
++++
+(title "dog")
+(template "default.html")
++++
 
 here's a [cat](/cat)

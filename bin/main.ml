@@ -13,10 +13,9 @@ let build_command =
          ~doc:"FILE config file (default: caravan.yaml)"
      in
      fun () ->
-       let config = Caravan.parse_config config in
-       match config with
-       | Ok v -> Caravan.build v
-       | Error msg -> eprintf "%s\n" msg
+       match Caravan.parse_config ~path:config with
+       | Ok config -> Caravan.build config
+       | Error err -> Caravan.pp_error err
     )
 ;;
 

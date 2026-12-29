@@ -1,0 +1,7 @@
+(output-dir "./build")
+(content-dir "./content")
+(templates-dir "./templates")
+
+(site
+    (title "Zoo")
+    (description "Meows, Woofs & More"))
