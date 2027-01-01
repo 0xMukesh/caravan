@@ -1,11 +1,26 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="latex-dark">
     <head>
-        <meta charset="utf-8" />
-        <title>{{title}} | {{site.title}}</title>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>{{site.title}} | {{title}}</title>
+
+        <link rel="stylesheet" href="https://latex.vercel.app/style.css" />
+        <link rel="stylesheet" href="../public/styles.css" />
     </head>
     <body>
-        {{{content}}}
-        <p>by {{site.author}}</p>
+        <header>
+            <h1>{{site.title}}</h1>
+            <nav class="links">
+                <a href="/index.html">home</a>
+                <a href="/blog">blog</a>
+                <a href="/micro">μblog</a>
+                <a href="/work.html">work</a>
+                <a href="/projects.html">projects</a>
+                <a href="/contact.html">contact</a>
+                <a href="/feeds">feeds</a>
+            </nav>
+        </header>
+        <section>{{{content}}}</section>
     </body>
 </html>

@@ -11,11 +11,16 @@ type page =
   ; template : (string * Template.node list) option
   }
 
+type directories =
+  { content : string
+  ; templates : string
+  ; public : string
+  ; output : string
+  }
+
 type config =
   { path : string
-  ; output_dir : string
-  ; content_dir : string
-  ; templates_dir : string
+  ; directories : directories
   ; site : Caravan_sexp.map
   ; pages : page list
   }
@@ -131,32 +136,42 @@ let parse_config ~path =
   let* tree = Caravan_sexp.parse ~path content in
   let root = make_loc ~start:0 ~stop:0 in
   let local_directory = local_directory ~tree ~config_path:path ~parent:root in
-  let* output_dir = local_directory "output-dir" in
-  let* content_dir = local_directory "content-dir" in
-  let* templates_dir = local_directory "templates-dir" in
+  let* content = local_directory "content-dir" in
+  let* templates = local_directory "templates-dir" in
+  let* public = local_directory "public-dir" in
+  let* output = local_directory "output-dir" in
   let* site =
     Caravan_sexp.decode_field "site" ~tree ~f:Caravan_sexp.decode_map ~path ~parent:root
   in
-  let* pages = parse_pages ~content_dir ~templates_dir in
-  Ok { path; output_dir; content_dir; templates_dir; site; pages }
+  let* pages = parse_pages ~content_dir:content ~templates_dir:templates in
+  let directories = { content; templates; public; output } in
+  Ok { path; directories; site; pages }
 ;;
 
 let build config =
-  let rec recursively_delete_dir dir =
-    List.iter (Sys_unix.ls_dir dir) ~f:(fun entry ->
-      let path = Filename_base.concat dir entry in
-      if Sys_unix.is_directory_exn ~follow_symlinks:false path
-      then recursively_delete_dir path
-      else Sys_unix.remove path
+  let clean_output_dir dir =
+    ( match Sys_unix.is_directory dir with
+      | `Yes -> Utils.recursively_process_dir dir ~f:Sys_unix.remove
+      | `No -> ()
+      | `Unknown -> failwith (Printf.sprintf "could not access directory: %s" dir)
     );
     Core_unix.rmdir dir
   in
 
-  let clean_output_dir dir =
-    match Sys_unix.is_directory dir with
-    | `Yes -> recursively_delete_dir dir
-    | `No -> ()
-    | `Unknown -> failwith (Printf.sprintf "Could not access path: %s" dir)
+  let copy_public_dir dir =
+    let dst =
+      Filename.concat
+        config.directories.output
+        (Filename.basename config.directories.public)
+    in
+    Core_unix.mkdir_p dst;
+    let rec copy_file in_path =
+      let filename = Filename.basename in_path in
+      let out_path = Filename.concat dst filename in
+      let content = In_channel.read_all in_path in
+      Out_channel.write_all out_path ~data:content
+    in
+    Utils.recursively_process_dir dir ~f:copy_file
   in
 
   let sexp_to_template (value : Caravan_sexp.value) ~path =
@@ -181,17 +196,18 @@ let build config =
     )
   in
 
-  clean_output_dir config.output_dir;
-  Core_unix.mkdir config.output_dir;
+  clean_output_dir config.directories.output;
+  Core_unix.mkdir config.directories.output;
+  copy_public_dir config.directories.public;
 
   let* values = fold_sexp_map config.site ~prefix:"site." ~path:config.path in
   List.fold_result config.pages ~init:() ~f:(fun acc page ->
     Option.iter (String.rsplit2 page.url ~on:'/') ~f:(fun (dir, _) ->
-      Core_unix.mkdir_p (Filename.concat config.output_dir dir)
+      Core_unix.mkdir_p (Filename.concat config.directories.output dir)
     );
     let doc = Cmarkit.Doc.of_string page.content ~strict:true in
     let html = Cmarkit_html.of_doc doc ~safe:true in
-    let path = Filename.concat config.output_dir page.url in
+    let path = Filename.concat config.directories.output page.url in
     let* output =
       match page.template with
       | Some (path, tmpl) ->

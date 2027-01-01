@@ -1,0 +1,67 @@
+/* page layout */
+body {
+    max-width: 700px;
+    min-height: calc(100vh / 1.1);
+    zoom: 110%;
+}
+
+/* latex.css dark theme overrides */
+.latex-dark nav.links a {
+    color: #e06060;
+}
+
+.latex-dark nav.links a::after {
+    color: #555;
+}
+
+.latex-dark section h2 {
+    border-bottom-color: #444;
+}
+
+/* header */
+header {
+    margin-bottom: 2rem;
+}
+
+header h1 {
+    margin-bottom: 0.25rem;
+}
+
+/* navigation */
+nav.links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    margin-bottom: 0.5rem;
+    font-size: 0.9rem;
+}
+
+nav.links a {
+    color: #a00000;
+    text-decoration: none;
+}
+
+nav.links a::after {
+    margin: 0 0.55rem;
+    color: #ccc;
+    content: "|";
+}
+
+nav.links a:last-child::after {
+    margin: 0;
+    content: "";
+}
+
+/* sections */
+section {
+    margin-top: 1.25rem;
+}
+
+section h2 {
+    margin-top: 0;
+    margin-bottom: 1rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid #ccc;
+}

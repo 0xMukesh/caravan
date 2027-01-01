@@ -1,8 +1,8 @@
 (output-dir "./build")
 (content-dir "./content")
 (templates-dir "./templates")
+(public-dir "./public")
 
 (site
-    (title "Zoo")
-    (description "Meows, Woofs & More")
-    (author "Mukesh"))
+    (title "Mukesh")
+    (description "Recreational programming musings"))
