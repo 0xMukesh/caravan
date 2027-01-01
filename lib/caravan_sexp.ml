@@ -143,18 +143,20 @@ let find_field name tree ~path =
 let decode_field name ~tree ~f ~path ~parent =
   let* result = find_field name tree ~path in
   match result with
-  | Some (tree, loc) -> f tree ~loc ~path
+  | Some (values, loc) -> f values ~loc ~path
   | None ->
     Error (make_error ("missing field: " ^ name) ~source:(make_source ~path ~loc:parent))
 ;;
 
-let decode_string tree ~loc ~path =
-  match tree with
+let decode_section values ~loc ~path = Ok (values, loc)
+
+let decode_string values ~loc ~path =
+  match values with
   | [ { desc = String value; loc } ] -> Ok (value, loc)
   | _ -> Error (make_error "expected a string value" ~source:(make_source ~path ~loc))
 ;;
 
-let decode_map tree ~loc ~path =
+let decode_map values ~loc ~path =
   let rec resolve_key_and_value parent value =
     match value with
     | { desc = List [ { desc = Atom key }; value ] } ->
@@ -165,7 +167,7 @@ let decode_map tree ~loc ~path =
         (make_error "expected a key-value form" ~source:(make_source ~path ~loc:value.loc))
   in
   List.fold_result
-    tree
+    values
     ~init:(Map.empty (module String))
     ~f:(fun acc value ->
       match value.desc with

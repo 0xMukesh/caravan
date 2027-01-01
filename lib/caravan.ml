@@ -14,6 +14,7 @@ type page =
 type directories =
   { content : string
   ; templates : string
+  ; partials : string
   ; public : string
   ; output : string
   }
@@ -27,6 +28,86 @@ type config =
 
 let ( let* ) r f = Result.bind r ~f
 let pp_error = Caravan_error.pp
+
+let parse_page ~path ~url ~dirs =
+  let lines = In_channel.read_lines path in
+  let root_loc = make_loc ~start:0 ~stop:0 in
+  let is_delimiter line = String.equal line "+++" in
+  let rec extract_frontmatter lines fm =
+    match lines with
+    | line :: rest when is_delimiter line ->
+      let raw_fm = String.concat ~sep:"\n" (List.rev fm) in
+      let content = String.concat ~sep:"\n" rest in
+      Ok (raw_fm, content)
+    | line :: rest -> extract_frontmatter rest (line :: fm)
+    | [] ->
+      Error
+        (make_error
+           "missing frontmatter delimiter"
+           ~source:(make_source ~path ~loc:root_loc)
+        )
+  in
+  let parse_frontmatter raw_fm ~offset =
+    let* tree = Caravan_sexp.parse raw_fm ~path ~offset in
+    let* fm = Caravan_sexp.decode_map tree ~loc:root_loc ~path in
+    Ok fm
+  in
+  let parse_template (fm : Caravan_sexp.map) =
+    match Map.find fm "template" with
+    | Some { desc = String path } ->
+      let path = Filename.concat dirs.templates path in
+      let* tmpl = Template.parse_template path in
+      Ok (Some (path, tmpl))
+    | Some { desc; loc } ->
+      Error (make_error "expected a string value" ~source:(make_source ~path ~loc))
+    | None -> Ok None
+  in
+  let* fm, content, tmpl =
+    match lines with
+    | opening :: rest when is_delimiter opening ->
+      let frontmatter_start = String.length opening + 1 in
+      let* raw_fm, content = extract_frontmatter rest [] in
+      let* fm = parse_frontmatter ~offset:frontmatter_start raw_fm in
+      let* tmpl = parse_template fm in
+      Ok (fm, content, tmpl)
+    | _ ->
+      let content = String.concat ~sep:"\n" lines in
+      Ok (Map.empty (module String), content, None)
+  in
+  Ok { url; path; content; frontmatter = fm; template = tmpl }
+;;
+
+let parse_pages ~dirs =
+  let rec aux ~dir ~rel_dir ~acc =
+    let entries = Core_unix.ls_dir_detailed dir in
+    List.fold entries ~init:acc ~f:(fun acc v ->
+      let path = Filename.concat dir v.name in
+      match v.kind with
+      | Some Core_unix.S_REG ->
+        ( match Filename.split_extension v.name with
+          | source, Some "md" ->
+            let source =
+              if String.is_empty rel_dir then source else Filename.concat rel_dir source
+            in
+            let url =
+              if String.equal source "index"
+              then "index.html"
+              else Filename.concat source "index.html"
+            in
+            let page = parse_page ~path ~url ~dirs in
+            page :: acc
+          | _ -> acc
+        )
+      | Some Core_unix.S_DIR ->
+        let rel_dir =
+          if String.is_empty rel_dir then v.name else Filename.concat rel_dir v.name
+        in
+        aux ~dir:path ~rel_dir ~acc
+      | Some _ | None -> acc
+    )
+  in
+  aux ~dir:dirs.content ~rel_dir:"" ~acc:[] |> Result.all
+;;
 
 let local_directory ?(must_exist = true) name ~tree ~config_path ~parent =
   let* raw_path, loc =
@@ -55,100 +136,33 @@ let local_directory ?(must_exist = true) name ~tree ~config_path ~parent =
   )
 ;;
 
-let parse_page ~path ~url ~templates_dir =
-  let lines = In_channel.read_lines path in
-  let root_loc = make_loc ~start:0 ~stop:0 in
-  let is_delimiter line = String.equal line "+++" in
-  let rec extract_frontmatter lines fm =
-    match lines with
-    | line :: rest when is_delimiter line ->
-      let raw_fm = String.concat ~sep:"\n" (List.rev fm) in
-      let content = String.concat ~sep:"\n" rest in
-      Ok (raw_fm, content)
-    | line :: rest -> extract_frontmatter rest (line :: fm)
-    | [] ->
-      Error
-        (make_error
-           "missing frontmatter delimiter"
-           ~source:(make_source ~path ~loc:root_loc)
-        )
+let parse_directories tree ~config_path ~parent =
+  let* directories, loc =
+    Caravan_sexp.decode_field
+      "directories"
+      ~tree
+      ~f:Caravan_sexp.decode_section
+      ~path:config_path
+      ~parent
   in
-  let parse_frontmatter raw_fm ~offset =
-    let* tree = Caravan_sexp.parse raw_fm ~path ~offset in
-    let* fm = Caravan_sexp.decode_map tree ~loc:root_loc ~path in
-    Ok fm
-  in
-  let parse_template (fm : Caravan_sexp.map) =
-    match Map.find fm "template" with
-    | Some { desc = String path } ->
-      let path = Filename.concat templates_dir path in
-      let* tmpl = Template.parse_template path in
-      Ok (Some (path, tmpl))
-    | Some { desc; loc } ->
-      Error (make_error "expected a string value" ~source:(make_source ~path ~loc))
-    | None -> Ok None
-  in
-  let* fm, content, tmpl =
-    match lines with
-    | opening :: rest when is_delimiter opening ->
-      let frontmatter_start = String.length opening + 1 in
-      let* raw_fm, content = extract_frontmatter rest [] in
-      let* fm = parse_frontmatter ~offset:frontmatter_start raw_fm in
-      let* tmpl = parse_template fm in
-      Ok (fm, content, tmpl)
-    | _ ->
-      let content = String.concat ~sep:"\n" lines in
-      Ok (Map.empty (module String), content, None)
-  in
-  Ok { url; path; content; frontmatter = fm; template = tmpl }
-;;
-
-let parse_pages ~content_dir ~templates_dir =
-  let rec aux ~dir ~rel_dir ~acc =
-    let entries = Core_unix.ls_dir_detailed dir in
-    List.fold entries ~init:acc ~f:(fun acc v ->
-      let path = Filename.concat dir v.name in
-      match v.kind with
-      | Some Core_unix.S_REG ->
-        ( match Filename.split_extension v.name with
-          | source, Some "md" ->
-            let source =
-              if String.is_empty rel_dir then source else Filename.concat rel_dir source
-            in
-            let url =
-              if String.equal source "index"
-              then "index.html"
-              else Filename.concat source "index.html"
-            in
-            let page = parse_page ~path ~url ~templates_dir in
-            page :: acc
-          | _ -> acc
-        )
-      | Some Core_unix.S_DIR ->
-        let rel_dir =
-          if String.is_empty rel_dir then v.name else Filename.concat rel_dir v.name
-        in
-        aux ~dir:path ~rel_dir ~acc
-      | Some _ | None -> acc
-    )
-  in
-  aux ~dir:content_dir ~rel_dir:"" ~acc:[] |> Result.all
+  let local_directory = local_directory ~tree:directories ~config_path ~parent in
+  let* content = local_directory "content" in
+  let* templates = local_directory "templates" in
+  let* partials = local_directory "partials" in
+  let* public = local_directory "public" in
+  let* output = local_directory "output" in
+  Ok { content; templates; partials; public; output }
 ;;
 
 let parse_config ~path =
   let content = In_channel.read_all path in
   let* tree = Caravan_sexp.parse ~path content in
   let root = make_loc ~start:0 ~stop:0 in
-  let local_directory = local_directory ~tree ~config_path:path ~parent:root in
-  let* content = local_directory "content-dir" in
-  let* templates = local_directory "templates-dir" in
-  let* public = local_directory "public-dir" in
-  let* output = local_directory "output-dir" ~must_exist:false in
+  let* directories = parse_directories tree ~config_path:path ~parent:root in
   let* site =
     Caravan_sexp.decode_field "site" ~tree ~f:Caravan_sexp.decode_map ~path ~parent:root
   in
-  let* pages = parse_pages ~content_dir:content ~templates_dir:templates in
-  let directories = { content; templates; public; output } in
+  let* pages = parse_pages ~dirs:directories in
   Ok { path; directories; site; pages }
 ;;
 
