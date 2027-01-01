@@ -1,5 +1,6 @@
 open Caravan_error
 open Base
+open Stdio
 
 type node =
   { desc : node_desc
@@ -40,7 +41,8 @@ let is_identifier s =
   String.split_on_chars s ~on:[ '.' ] |> List.for_all ~f:is_identifier_part
 ;;
 
-let parse_template ~path tmpl =
+let parse_template path =
+  let tmpl = In_channel.read_all path in
   let n = String.length tmpl in
 
   let check condition ~start ~stop ~msg =
@@ -125,7 +127,7 @@ let parse_template ~path tmpl =
   parse 0 0 []
 ;;
 
-let render_template ~source ast values =
+let render_template ast values ~source =
   let escape_html s =
     let buf = Buffer.create (String.length s) in
     Cmarkit_html.buffer_add_html_escaped_string buf s;

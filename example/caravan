@@ -4,4 +4,5 @@
 
 (site
     (title "Zoo")
-    (description "Meows, Woofs & More"))
+    (description "Meows, Woofs & More")
+    (author "Mukesh"))

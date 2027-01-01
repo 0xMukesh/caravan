@@ -7,31 +7,32 @@ type page =
   { url : string
   ; path : string
   ; content : string
-  ; frontmatter : (string, Caravan_sexp.value_desc, String.comparator_witness) Map.t
-  ; template : Template.node list option
-  }
-
-type site =
-  { title : string
-  ; description : string
+  ; frontmatter : Caravan_sexp.map
+  ; template : (string * Template.node list) option
   }
 
 type config =
-  { output_dir : string
+  { path : string
+  ; output_dir : string
   ; content_dir : string
   ; templates_dir : string
-  ; site : site
+  ; site : Caravan_sexp.map
   ; pages : page list
   }
 
 let ( let* ) r f = Result.bind r ~f
 let ( let+ ) r f = Result.map r ~f
-let string_field = Caravan_sexp.decode_string_field
-let section = Caravan_sexp.decode_section
 let pp_error = Caravan_error.pp
 
-let local_directory name ~config_path ~tree ~parent_loc =
-  let* value, loc = string_field ~path:config_path name ~tree ~parent_loc in
+let local_directory name ~tree ~config_path ~parent =
+  let* value, loc =
+    Caravan_sexp.decode_field
+      name
+      ~tree
+      ~f:Caravan_sexp.decode_string
+      ~path:config_path
+      ~parent
+  in
   let source = make_source ~path:config_path ~loc in
   let* value =
     match Fpath.of_string value with
@@ -46,8 +47,9 @@ let local_directory name ~config_path ~tree ~parent_loc =
   | `Unknown -> Error (make_error "unable to access" ~source)
 ;;
 
-let parse_page ~path ~url =
+let parse_page ~path ~url ~templates_dir =
   let lines = In_channel.read_lines path in
+  let root_loc = make_loc ~start:0 ~stop:0 in
   let is_delimiter line = String.equal line "+++" in
   let rec extract_frontmatter lines fm =
     match lines with
@@ -60,71 +62,40 @@ let parse_page ~path ~url =
       Error
         (make_error
            "missing frontmatter delimiter"
-           ~source:(make_source ~path ~loc:(make_loc ~start:0 ~stop:0))
+           ~source:(make_source ~path ~loc:root_loc)
         )
   in
-  let validate_frontmatter fm =
-    let rec check_frontmatter_value (value_desc : Caravan_sexp.value_desc) loc =
-      match value_desc with
-      | String _ -> Ok ()
-      | List [ { desc = Atom _ }; { desc = value_desc; loc } ] ->
-        check_frontmatter_value value_desc loc
-      | _ -> Error (make_error "invalid field value" ~source:(make_source ~path ~loc))
-    in
-    List.fold_result fm ~init:() ~f:(fun _ (value : Caravan_sexp.value) ->
-      match value.desc with
-      | List [ { desc = Atom _ }; { desc = value_desc; loc } ] ->
-        check_frontmatter_value value_desc loc
-      | _ ->
-        Error
-          (make_error "expected key-value form" ~source:(make_source ~path ~loc:value.loc))
-    )
+  let parse_frontmatter raw_fm ~offset =
+    let* tree = Caravan_sexp.parse raw_fm ~path ~offset in
+    let+ fm = Caravan_sexp.decode_map tree ~loc:root_loc ~path in
+    fm
   in
-  let frontmatter_to_map fm =
-    let rec resolve_key_and_value key (value_desc : Caravan_sexp.value_desc) =
-      match value_desc with
-      | List [ { desc = Atom child }; { desc = value_desc } ] ->
-        resolve_key_and_value (key ^ "." ^ child) value_desc
-      | _ -> (key, value_desc)
-    in
-    let entry_to_pair (value : Caravan_sexp.value) =
-      match value.desc with
-      | List [ { desc = Atom key }; { desc = value_desc } ] ->
-        let key, value = resolve_key_and_value key value_desc in
-        Some (key, value)
-      | _ -> None
-    in
-    List.fold
-      fm
-      ~init:(Map.empty (module String))
-      ~f:(fun map (value : Caravan_sexp.value) ->
-        match entry_to_pair value with
-        | Some (key, value) -> Map.set map ~key ~data:value
-        | None -> map
-      )
+  let parse_template (fm : Caravan_sexp.map) =
+    match Map.find fm "template" with
+    | Some { desc = String path } ->
+      let path = Filename.concat templates_dir path in
+      let+ tmpl = Template.parse_template path in
+      Some (path, tmpl)
+    | Some { desc; loc } ->
+      Error (make_error "expected a string value" ~source:(make_source ~path ~loc))
+    | None -> Ok None
   in
-  let parse_frontmatter ~offset raw_fm =
-    let* fm = Caravan_sexp.parse ~path ~offset raw_fm in
-    let* _ = validate_frontmatter fm in
-    let fm = frontmatter_to_map fm in
-    Ok fm
-  in
-  let+ fm, content =
+  let+ fm, content, tmpl =
     match lines with
     | opening :: rest when is_delimiter opening ->
       let frontmatter_start = String.length opening + 1 in
       let* raw_fm, content = extract_frontmatter rest [] in
-      let+ fm = parse_frontmatter ~offset:frontmatter_start raw_fm in
-      (fm, content)
+      let* fm = parse_frontmatter ~offset:frontmatter_start raw_fm in
+      let* tmpl = parse_template fm in
+      Ok (fm, content, tmpl)
     | _ ->
       let content = String.concat ~sep:"\n" lines in
-      Ok (Map.empty (module String), content)
+      Ok (Map.empty (module String), content, None)
   in
-  (* TODO: Need to parse template here, if it exists as one of the frontmatter fields *)
-  { url; path; content; frontmatter = fm; template = None }
+  { url; path; content; frontmatter = fm; template = tmpl }
 ;;
 
-let parse_pages ~content_dir =
+let parse_pages ~content_dir ~templates_dir =
   let rec aux ~dir ~rel_dir ~acc =
     let entries = Core_unix.ls_dir_detailed dir in
     List.fold entries ~init:acc ~f:(fun acc v ->
@@ -136,8 +107,12 @@ let parse_pages ~content_dir =
             let source =
               if String.is_empty rel_dir then source else Filename.concat rel_dir source
             in
-            let url = source ^ ".html" in
-            let page = parse_page ~path ~url in
+            let url =
+              if String.equal source "index"
+              then "index.html"
+              else Filename.concat source "index.html"
+            in
+            let page = parse_page ~path ~url ~templates_dir in
             page :: acc
           | _ -> acc
         )
@@ -152,25 +127,19 @@ let parse_pages ~content_dir =
   aux ~dir:content_dir ~rel_dir:"" ~acc:[] |> Result.all
 ;;
 
-let parse_site ~path tree ~root =
-  let* site, site_loc = section ~path "site" ~tree ~parent_loc:root in
-  let string_field = string_field ~path ~tree:site ~parent_loc:site_loc in
-  let* title, _ = string_field "title" in
-  let* description, _ = string_field "description" in
-  Ok { title; description }
-;;
-
 let parse_config ~path =
   let content = In_channel.read_all path in
   let* tree = Caravan_sexp.parse ~path content in
   let root = make_loc ~start:0 ~stop:0 in
-  let local_directory = local_directory ~tree ~config_path:path ~parent_loc:root in
+  let local_directory = local_directory ~tree ~config_path:path ~parent:root in
   let* output_dir = local_directory "output-dir" in
   let* content_dir = local_directory "content-dir" in
   let* templates_dir = local_directory "templates-dir" in
-  let* site = parse_site ~path tree ~root in
-  let* pages = parse_pages ~content_dir in
-  Ok { output_dir; content_dir; templates_dir; site; pages }
+  let* site =
+    Caravan_sexp.decode_field "site" ~tree ~f:Caravan_sexp.decode_map ~path ~parent:root
+  in
+  let* pages = parse_pages ~content_dir ~templates_dir in
+  Ok { path; output_dir; content_dir; templates_dir; site; pages }
 ;;
 
 let build config =
@@ -183,21 +152,56 @@ let build config =
     );
     Core_unix.rmdir dir
   in
+
   let clean_output_dir dir =
     match Sys_unix.is_directory dir with
     | `Yes -> recursively_delete_dir dir
     | `No -> ()
     | `Unknown -> failwith (Printf.sprintf "Could not access path: %s" dir)
   in
+
+  let sexp_to_template (value : Caravan_sexp.value) ~path =
+    match value.desc with
+    | Caravan_sexp.String s -> Ok (Template.String s)
+    | _ ->
+      Error
+        (make_error
+           "can't render value in template"
+           ~source:(make_source ~path ~loc:value.loc)
+        )
+  in
+
+  let fold_sexp_map ?(prefix = "") ?(init = Map.empty (module String)) map ~path =
+    Map.fold map ~init:(Ok init) ~f:(fun ~key ~data acc ->
+      match acc with
+      | Error _ as err -> err
+      | Ok map ->
+        let+ value = sexp_to_template data ~path in
+        let key = prefix ^ key in
+        Map.set map ~key ~data:value
+    )
+  in
+
   clean_output_dir config.output_dir;
   Core_unix.mkdir config.output_dir;
-  List.iter config.pages ~f:(fun page ->
+
+  let* values = fold_sexp_map config.site ~prefix:"site." ~path:config.path in
+  List.fold_result config.pages ~init:() ~f:(fun acc page ->
     Option.iter (String.rsplit2 page.url ~on:'/') ~f:(fun (dir, _) ->
       Core_unix.mkdir_p (Filename.concat config.output_dir dir)
     );
     let doc = Cmarkit.Doc.of_string page.content ~strict:true in
     let html = Cmarkit_html.of_doc doc ~safe:true in
     let path = Filename.concat config.output_dir page.url in
-    Out_channel.write_all path ~data:html
+    let* output =
+      match page.template with
+      | Some (path, tmpl) ->
+        let* values = fold_sexp_map page.frontmatter ~init:values ~path:page.path in
+        let values = Map.set values ~key:"content" ~data:(Template.String html) in
+        Template.render_template tmpl values ~source:path
+      | None -> Ok html
+    in
+    Out_channel.write_all path ~data:output;
+    Ok ()
   )
 ;;

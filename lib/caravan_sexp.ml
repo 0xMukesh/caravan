@@ -12,7 +12,10 @@ and value_desc =
   | String of string
   | List of value list
 
+type map = (string, value, String.comparator_witness) Map.t
+
 let ( let* ) r f = Result.bind r ~f
+let ( let+ ) r f = Result.map r ~f
 
 let is_whitespace = function
   | ' ' | '\t' | '\r' | '\n' -> true
@@ -25,11 +28,9 @@ let is_atom_char ch =
   | _ -> not (is_whitespace ch)
 ;;
 
-let parse ?(offset = 0) ~path source =
+let parse ?(offset = 0) source ~path =
   let n = String.length source in
-  let make_loc ~start ~stop =
-    Caravan_error.make_loc ~start:(start + offset) ~stop:(stop + offset)
-  in
+  let make_loc ~start ~stop = make_loc ~start:(start + offset) ~stop:(stop + offset) in
 
   let has_at i s =
     let len = String.length s in
@@ -123,34 +124,55 @@ let parse ?(offset = 0) ~path source =
   aux 0 []
 ;;
 
-let find_field name tree : value option =
-  List.find tree ~f:(function
-    | { desc = List ({ desc = Atom key } :: _) } -> String.equal key name
-    | _ -> false
-  )
+let find_field name tree ~path =
+  let rec aux tree acc =
+    match tree with
+    | { desc = List ({ desc = Atom key; loc } :: values) } :: rest ->
+      if String.equal key name
+      then (
+        match acc with
+        | Some _ -> Error (make_error "duplicate field" ~source:(make_source ~path ~loc))
+        | None -> aux rest (Some (values, loc))
+      )
+      else aux rest acc
+    | _ :: rest -> aux rest acc
+    | [] -> Ok acc
+  in
+  aux tree None
 ;;
 
-let decode_string_field ~path name ~tree ~parent_loc =
-  match find_field name tree with
-  | Some { desc = List [ _; { desc = String value; loc } ] } -> Ok (value, loc)
-  | Some field ->
-    Error
-      (make_error "expected one string value" ~source:(make_source ~path ~loc:field.loc))
+let decode_field name ~tree ~f ~path ~parent =
+  let* result = find_field name tree ~path in
+  match result with
+  | Some (tree, loc) -> f tree ~loc ~path
   | None ->
-    Error
-      (make_error
-         (Printf.sprintf "missing %s field" name)
-         ~source:(make_source ~path ~loc:parent_loc)
-      )
+    Error (make_error ("missing field: " ^ name) ~source:(make_source ~path ~loc:parent))
 ;;
 
-let decode_section ~path name ~tree ~parent_loc =
-  match find_field name tree with
-  | Some { desc = List (_ :: fields); loc } -> Ok (fields, loc)
-  | Some _ | None ->
-    Error
-      (make_error
-         (Printf.sprintf "missing %s section" name)
-         ~source:(make_source ~path ~loc:parent_loc)
-      )
+let decode_string tree ~loc ~path =
+  match tree with
+  | [ { desc = String value; loc } ] -> Ok (value, loc)
+  | _ -> Error (make_error "expected a string value" ~source:(make_source ~path ~loc))
+;;
+
+let decode_map tree ~loc ~path =
+  let rec resolve_key_and_value parent value =
+    match value with
+    | { desc = List [ { desc = Atom key }; value ] } ->
+      resolve_key_and_value (parent ^ "." ^ key) value
+    | { desc = String _ } as value -> Ok (parent, value)
+    | _ ->
+      Error
+        (make_error "expected a key-value form" ~source:(make_source ~path ~loc:value.loc))
+  in
+  List.fold_result
+    tree
+    ~init:(Map.empty (module String))
+    ~f:(fun acc value ->
+      match value.desc with
+      | List [ { desc = Atom key }; value ] ->
+        let+ key, value = resolve_key_and_value key value in
+        Map.set acc ~key ~data:value
+      | _ -> Ok acc
+    )
 ;;

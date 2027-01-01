@@ -14,7 +14,11 @@ let build_command =
      in
      fun () ->
        match Caravan.parse_config ~path:config with
-       | Ok config -> Caravan.build config
+       | Ok config ->
+         ( match Caravan.build config with
+           | Error err -> Caravan.pp_error err
+           | Ok _ -> ()
+         )
        | Error err -> Caravan.pp_error err
     )
 ;;
