@@ -21,7 +21,6 @@ type config =
   }
 
 let ( let* ) r f = Result.bind r ~f
-let ( let+ ) r f = Result.map r ~f
 let pp_error = Caravan_error.pp
 
 let local_directory name ~tree ~config_path ~parent =
@@ -67,20 +66,20 @@ let parse_page ~path ~url ~templates_dir =
   in
   let parse_frontmatter raw_fm ~offset =
     let* tree = Caravan_sexp.parse raw_fm ~path ~offset in
-    let+ fm = Caravan_sexp.decode_map tree ~loc:root_loc ~path in
-    fm
+    let* fm = Caravan_sexp.decode_map tree ~loc:root_loc ~path in
+    Ok fm
   in
   let parse_template (fm : Caravan_sexp.map) =
     match Map.find fm "template" with
     | Some { desc = String path } ->
       let path = Filename.concat templates_dir path in
-      let+ tmpl = Template.parse_template path in
-      Some (path, tmpl)
+      let* tmpl = Template.parse_template path in
+      Ok (Some (path, tmpl))
     | Some { desc; loc } ->
       Error (make_error "expected a string value" ~source:(make_source ~path ~loc))
     | None -> Ok None
   in
-  let+ fm, content, tmpl =
+  let* fm, content, tmpl =
     match lines with
     | opening :: rest when is_delimiter opening ->
       let frontmatter_start = String.length opening + 1 in
@@ -92,7 +91,7 @@ let parse_page ~path ~url ~templates_dir =
       let content = String.concat ~sep:"\n" lines in
       Ok (Map.empty (module String), content, None)
   in
-  { url; path; content; frontmatter = fm; template = tmpl }
+  Ok { url; path; content; frontmatter = fm; template = tmpl }
 ;;
 
 let parse_pages ~content_dir ~templates_dir =
@@ -176,9 +175,9 @@ let build config =
       match acc with
       | Error _ as err -> err
       | Ok map ->
-        let+ value = sexp_to_template data ~path in
+        let* value = sexp_to_template data ~path in
         let key = prefix ^ key in
-        Map.set map ~key ~data:value
+        Ok (Map.set map ~key ~data:value)
     )
   in
 

@@ -15,7 +15,6 @@ and value_desc =
 type map = (string, value, String.comparator_witness) Map.t
 
 let ( let* ) r f = Result.bind r ~f
-let ( let+ ) r f = Result.map r ~f
 
 let is_whitespace = function
   | ' ' | '\t' | '\r' | '\n' -> true
@@ -171,8 +170,8 @@ let decode_map tree ~loc ~path =
     ~f:(fun acc value ->
       match value.desc with
       | List [ { desc = Atom key }; value ] ->
-        let+ key, value = resolve_key_and_value key value in
-        Map.set acc ~key ~data:value
+        let* key, value = resolve_key_and_value key value in
+        Ok (Map.set acc ~key ~data:value)
       | _ -> Ok acc
     )
 ;;
