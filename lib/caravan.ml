@@ -28,8 +28,8 @@ type config =
 let ( let* ) r f = Result.bind r ~f
 let pp_error = Caravan_error.pp
 
-let local_directory name ~tree ~config_path ~parent =
-  let* value, loc =
+let local_directory ?(must_exist = true) name ~tree ~config_path ~parent =
+  let* raw_path, loc =
     Caravan_sexp.decode_field
       name
       ~tree
@@ -38,17 +38,21 @@ let local_directory name ~tree ~config_path ~parent =
       ~parent
   in
   let source = make_source ~path:config_path ~loc in
-  let* value =
-    match Fpath.of_string value with
-    | Ok value ->
-      let parent_dir = Fpath.(parent @@ v config_path) in
-      Ok Fpath.(append parent_dir value |> normalize |> to_string)
+  let* relative_path =
+    match Fpath.of_string raw_path with
+    | Ok path -> Ok path
     | Error (`Msg msg) -> Error (make_error msg ~source)
   in
-  match Sys_unix.is_directory value with
-  | `Yes -> Ok value
-  | `No -> Error (make_error "expected a directory" ~source)
-  | `Unknown -> Error (make_error "unable to access" ~source)
+  let parent_dir = Fpath.(parent @@ v config_path) in
+  let path = Fpath.(append parent_dir relative_path |> normalize |> to_string) in
+  if not must_exist
+  then Ok path
+  else (
+    match Sys_unix.is_directory path with
+    | `Yes -> Ok path
+    | `No -> Error (make_error "expected a directory" ~source)
+    | `Unknown -> Error (make_error "unable to access" ~source)
+  )
 ;;
 
 let parse_page ~path ~url ~templates_dir =
@@ -139,7 +143,7 @@ let parse_config ~path =
   let* content = local_directory "content-dir" in
   let* templates = local_directory "templates-dir" in
   let* public = local_directory "public-dir" in
-  let* output = local_directory "output-dir" in
+  let* output = local_directory "output-dir" ~must_exist:false in
   let* site =
     Caravan_sexp.decode_field "site" ~tree ~f:Caravan_sexp.decode_map ~path ~parent:root
   in
@@ -150,12 +154,11 @@ let parse_config ~path =
 
 let build config =
   let clean_output_dir dir =
-    ( match Sys_unix.is_directory dir with
-      | `Yes -> Utils.recursively_process_dir dir ~f:Sys_unix.remove
-      | `No -> ()
-      | `Unknown -> failwith (Printf.sprintf "could not access directory: %s" dir)
-    );
-    Core_unix.rmdir dir
+    match Sys_unix.is_directory dir with
+    | `Yes ->
+      Utils.recursively_process_dir dir ~f:Sys_unix.remove ~cleanup:Core_unix.rmdir
+    | `No -> ()
+    | `Unknown -> failwith (Printf.sprintf "could not access directory: %s" dir)
   in
 
   let copy_public_dir dir =
